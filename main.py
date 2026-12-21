@@ -1,182 +1,551 @@
-import logging
 import sqlite3
-import asyncio
+import random
+import logging
 
-from telegram import Update, ReplyKeyboardMarkup
+from telegram import (
+    Update,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    ReplyKeyboardMarkup,
+)
 from telegram.ext import (
     Application,
     CommandHandler,
     MessageHandler,
+    CallbackQueryHandler,
     ContextTypes,
-    filters
+    filters,
 )
 
-# تنظیمات ربات
+# ---------------- تنظیمات ----------------
+
 BOT_TOKEN = "9192419873:AAEWLSJg5aiaBdXZCi-XYW5OKefKInB3QIk"
 ADMIN_ID = 9114798770
 ADMIN_USERNAME = "@Loser_ing"
+
 BOT_NAME = "مجموعه زمرد"
+DB_NAME = "zomorod.db"
 
-logging.basicConfig(level=logging.INFO)
-
-# دیتابیس
-def init_db():
-    conn = sqlite3.connect("zomorod.db")
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS users (
-            user_id INTEGER PRIMARY KEY,
-            username TEXT
-        )
-    """)
-    conn.commit()
-    conn.close()
-
-
-def register_user(user):
-    conn = sqlite3.connect("zomorod.db")
-    conn.execute(
-        "INSERT OR IGNORE INTO users VALUES (?, ?)",
-        (user.id, user.username or "")
-    )
-    conn.commit()
-    conn.close()
-
-
-def user_count():
-    conn = sqlite3.connect("zomorod.db")
-    count = conn.execute(
-        "SELECT COUNT(*) FROM users"
-    ).fetchone()[0]
-    conn.close()
-    return count
-
-
-# منوی اصلی
-MENU = ReplyKeyboardMarkup(
-    [
-        ["👤 حساب کاربری", "🎁 دعوت از دوستان"],
-        ["📊 آمار مجموعه", "📚 راهنما"],
-        ["☎️ پشتیبانی", "ℹ️ درباره زمرد"]
-    ],
-    resize_keyboard=True
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO
 )
 
+# ---------------- دیتابیس ----------------
 
-# شروع ربات
+db = sqlite3.connect(DB_NAME, check_same_thread=False)
+cursor = db.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS users (
+    user_id INTEGER PRIMARY KEY,
+    username TEXT,
+    code TEXT UNIQUE,
+    inviter_code TEXT,
+    approved INTEGER DEFAULT 0,
+    level TEXT DEFAULT 'تازه‌وارد'
+)
+""")
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS salary_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER,
+    status TEXT DEFAULT 'در انتظار بررسی'
+)
+""")
+
+db.commit()
+
+
+def get_user(user_id):
+    cursor.execute(
+        "SELECT * FROM users WHERE user_id = ?",
+        (user_id,)
+    )
+    return cursor.fetchone()
+
+
+def create_user(user_id, username):
+    user = get_user(user_id)
+
+    if user:
+        return user
+
+    while True:
+        code = str(random.randint(10000, 99999))
+        cursor.execute(
+            "SELECT user_id FROM users WHERE code = ?",
+            (code,)
+        )
+        if not cursor.fetchone():
+            break
+
+    cursor.execute("""
+        INSERT INTO users (user_id, username, code)
+        VALUES (?, ?, ?)
+    """, (user_id, username, code))
+
+    db.commit()
+    return get_user(user_id)
+
+
+def approved_referrals(code):
+    cursor.execute("""
+        SELECT COUNT(*)
+        FROM users
+        WHERE inviter_code = ?
+        AND approved = 1
+    """, (code,))
+
+    return cursor.fetchone()[0]
+
+
+def main_keyboard():
+    return ReplyKeyboardMarkup(
+        [
+            ["👤 حساب کاربری", "🆔 کد اختصاصی"],
+            ["👥 ثبت کد معرف", "💼 شروع همکاری"],
+            ["💰 درخواست پورسانت", "📊 آمار من"],
+            ["📞 پشتیبانی"],
+        ],
+        resize_keyboard=True
+    )
+
+
+# ---------------- شروع ربات ----------------
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
-    register_user(user)
+    create_user(user.id, user.username or "بدون آیدی")
 
     await update.message.reply_text(
-        f"💚 سلام {user.first_name} عزیز!\n\n"
-        f"به ربات {BOT_NAME} خوش آمدید.\n\n"
-        "لطفاً از منوی زیر گزینه موردنظر خود را انتخاب کنید.",
-        reply_markup=MENU
+        f"🌿 به ربات {BOT_NAME} خوش آمدید.\n\n"
+        "از منوی زیر بخش موردنظر خود را انتخاب کنید.",
+        reply_markup=main_keyboard()
     )
 
 
-# مدیریت دکمه‌ها
-async def buttons(update: Update, context: ContextTypes.DEFAULT_TYPE):
+# ---------------- مدیریت پیام‌ها ----------------
+
+async def messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     user = update.effective_user
     text = update.message.text
 
-    if text == "👤 حساب کاربری":
+    data = create_user(user.id, user.username or "بدون آیدی")
+
+    # ثبت کد معرف
+    if context.user_data.get("waiting_referral"):
+
+        context.user_data["waiting_referral"] = False
+        code = text.strip()
+
+        if data[3]:
+            await update.message.reply_text(
+                "⚠️ قبلاً کد معرف ثبت کرده‌اید."
+            )
+            return
+
+        cursor.execute(
+            "SELECT user_id FROM users WHERE code = ?",
+            (code,)
+        )
+        inviter = cursor.fetchone()
+
+        if not inviter:
+            await update.message.reply_text(
+                "❌ این کد معرف معتبر نیست."
+            )
+            return
+
+        if inviter[0] == user.id:
+            await update.message.reply_text(
+                "❌ نمی‌توانید کد اختصاصی خودتان را ثبت کنید."
+            )
+            return
+
+        cursor.execute("""
+            UPDATE users
+            SET inviter_code = ?
+            WHERE user_id = ?
+        """, (code, user.id))
+
+        db.commit()
 
         await update.message.reply_text(
-            "👤 اطلاعات حساب شما\n\n"
-            f"نام: {user.first_name}\n"
-            f"آیدی عددی: {user.id}\n"
-            f"یوزرنیم: @{user.username or 'ندارد'}"
+            "✅ کد معرف شما ثبت شد.\n"
+            "پس از بررسی و تأیید مدیر، در آمار معرف محاسبه می‌شوید."
         )
 
-    elif text == "🎁 دعوت از دوستان":
+        try:
+            await context.bot.send_message(
+                ADMIN_ID,
+                f"📥 ثبت کد معرف جدید\n\n"
+                f"👤 کاربر: {user.id}\n"
+                f"🆔 کد معرف: {code}"
+            )
+        except Exception:
+            pass
 
-        bot = await context.bot.get_me()
+        return
 
-        link = f"https://t.me/{bot.username}?start={user.id}"
+    # پشتیبانی
+    if context.user_data.get("waiting_support"):
+
+        context.user_data["waiting_support"] = False
+
+        await context.bot.send_message(
+            ADMIN_ID,
+            f"📩 پیام پشتیبانی جدید\n\n"
+            f"👤 کاربر: {user.id}\n"
+            f"📝 پیام:\n{text}"
+        )
 
         await update.message.reply_text(
-            "🎁 لینک دعوت اختصاصی شما:\n\n"
-            f"{link}"
+            "✅ پیام شما برای پشتیبانی ارسال شد."
         )
+        return
 
-    elif text == "📊 آمار مجموعه":
+    # کد اختصاصی
+    if text == "🆔 کد اختصاصی":
 
         await update.message.reply_text(
-            f"📊 آمار مجموعه زمرد\n\n"
-            f"👥 تعداد کاربران: {user_count()}"
+            f"🆔 کد اختصاصی شما:\n\n"
+            f"`{data[2]}`",
+            parse_mode="Markdown"
         )
+        return
 
-    elif text == "📚 راهنما":
+    # حساب کاربری
+    elif text == "👤 حساب کاربری":
+
+        status = "تأیید شده ✅" if data[4] else "در انتظار تأیید ⏳"
 
         await update.message.reply_text(
-            "📚 راهنمای ربات زمرد\n\n"
-            "از طریق منوی اصلی می‌توانید به بخش‌های مختلف دسترسی داشته باشید."
+            f"👤 حساب کاربری شما\n\n"
+            f"🆔 شناسه: {user.id}\n"
+            f"🔢 کد اختصاصی: {data[2]}\n"
+            f"⭐ سطح: {data[5]}\n"
+            f"📌 وضعیت: {status}"
         )
+        return
 
-    elif text == "☎️ پشتیبانی":
+    # ثبت کد معرف
+    elif text == "👥 ثبت کد معرف":
+
+        if data[3]:
+            await update.message.reply_text(
+                "⚠️ کد معرف شما قبلاً ثبت شده است."
+            )
+            return
+
+        context.user_data["waiting_referral"] = True
 
         await update.message.reply_text(
-            f"☎️ ارتباط با پشتیبانی:\n{ADMIN_USERNAME}"
+            "لطفاً کد اختصاصی معرف خود را ارسال کنید:"
         )
+        return
 
-    elif text == "ℹ️ درباره زمرد":
+    # شروع همکاری
+    elif text == "💼 شروع همکاری":
 
         await update.message.reply_text(
-            "💚 مجموعه زمرد\n\n"
-            "ربات رسمی مجموعه زمرد\n"
-            f"مدیریت: {ADMIN_USERNAME}"
+            "💼 شرایط همکاری با مجموعه زمرد\n\n"
+            "برای اطلاع از شرایط، وظایف، نحوه محاسبه پورسانت "
+            "و قوانین همکاری، با مدیر مجموعه در ارتباط باشید.\n\n"
+            f"👤 مدیر: {ADMIN_USERNAME}\n\n"
+            "⚠️ تأیید همکاری و میزان پورسانت پس از بررسی مدیر مشخص می‌شود."
         )
+        return
+
+    # آمار
+    elif text == "📊 آمار من":
+
+        count = approved_referrals(data[2])
+
+        await update.message.reply_text(
+            f"📊 آمار حساب شما\n\n"
+            f"👥 معرفی‌های تأییدشده: {count}\n"
+            f"⭐ سطح فعلی: {data[5]}"
+        )
+        return
+
+    # درخواست پورسانت
+    elif text == "💰 درخواست پورسانت":
+
+        if not data[4]:
+            await update.message.reply_text(
+                "⏳ حساب شما هنوز توسط مدیر تأیید نشده است."
+            )
+            return
+
+        count = approved_referrals(data[2])
+
+        if count == 0:
+            await update.message.reply_text(
+                "هنوز معرفی تأییدشده‌ای در حساب شما ثبت نشده است."
+            )
+            return
+
+        cursor.execute("""
+            INSERT INTO salary_requests (user_id)
+            VALUES (?)
+        """, (user.id,))
+
+        request_id = cursor.lastrowid
+        db.commit()
+
+        keyboard = InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton(
+                    "✅ ثبت پرداخت",
+                    callback_data=f"paid:{request_id}"
+                )
+            ]
+        ])
+
+        await context.bot.send_message(
+            ADMIN_ID,
+            f"💰 درخواست جدید بررسی پورسانت\n\n"
+            f"👤 کاربر: {user.id}\n"
+            f"🆔 کد اختصاصی: {data[2]}\n"
+            f"👥 معرفی تأییدشده: {count}\n"
+            f"📌 شماره درخواست: {request_id}",
+            reply_markup=keyboard
+        )
+
+        await update.message.reply_text(
+            "✅ درخواست شما برای بررسی به مدیر ارسال شد."
+        )
+        return
+
+    # پشتیبانی
+    elif text == "📞 پشتیبانی":
+
+        context.user_data["waiting_support"] = True
+
+        await update.message.reply_text(
+            "📩 پیام خود را ارسال کنید تا برای مدیر فرستاده شود:"
+        )
+        return
 
     else:
-
         await update.message.reply_text(
-            "لطفاً از منوی اصلی استفاده کنید.",
-            reply_markup=MENU
+            "لطفاً از دکمه‌های منو استفاده کنید.",
+            reply_markup=main_keyboard()
         )
 
 
-# پنل مدیریت
+# ---------------- پنل مدیریت ----------------
+
 async def admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     if update.effective_user.id != ADMIN_ID:
-        await update.message.reply_text("⛔ دسترسی ندارید.")
         return
 
+    keyboard = ReplyKeyboardMarkup(
+        [
+            ["📋 کاربران در انتظار"],
+            ["📊 آمار کل"],
+            ["🏠 منوی اصلی"],
+        ],
+        resize_keyboard=True
+    )
+
     await update.message.reply_text(
-        "🛠 پنل مدیریت زمرد\n\n"
-        f"👥 تعداد کاربران: {user_count()}\n"
-        f"👤 آیدی مدیر: {ADMIN_ID}"
+        "⚙️ پنل مدیریت مجموعه زمرد",
+        reply_markup=keyboard
     )
 
 
-# اجرای ربات
-async def main():
+async def admin_messages(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
-    init_db()
+    if update.effective_user.id != ADMIN_ID:
+        return
+
+    text = update.message.text
+
+    if text == "📋 کاربران در انتظار":
+
+        cursor.execute("""
+            SELECT user_id, username, code
+            FROM users
+            WHERE approved = 0
+        """)
+
+        users = cursor.fetchall()
+
+        if not users:
+            await update.message.reply_text(
+                "کاربر در انتظار تأیید وجود ندارد."
+            )
+            return
+
+        for item in users:
+
+            keyboard = InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton(
+                        "✅ تأیید",
+                        callback_data=f"approve:{item[0]}"
+                    ),
+                    InlineKeyboardButton(
+                        "❌ رد",
+                        callback_data=f"reject:{item[0]}"
+                    )
+                ]
+            ])
+
+            await update.message.reply_text(
+                f"👤 کاربر: {item[0]}\n"
+                f"📛 نام کاربری: {item[1]}\n"
+                f"🆔 کد: {item[2]}",
+                reply_markup=keyboard
+            )
+
+    elif text == "📊 آمار کل":
+
+        cursor.execute("SELECT COUNT(*) FROM users")
+        total = cursor.fetchone()[0]
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM users WHERE approved = 1"
+        )
+        approved = cursor.fetchone()[0]
+
+        cursor.execute(
+            "SELECT COUNT(*) FROM salary_requests "
+            "WHERE status = 'در انتظار بررسی'"
+        )
+        requests = cursor.fetchone()[0]
+
+        await update.message.reply_text(
+            f"📊 آمار مجموعه زمرد\n\n"
+            f"👥 کل کاربران: {total}\n"
+            f"✅ کاربران تأییدشده: {approved}\n"
+            f"💰 درخواست‌های در انتظار بررسی: {requests}"
+        )
+
+    elif text == "🏠 منوی اصلی":
+
+        await update.message.reply_text(
+            "به منوی اصلی برگشتید.",
+            reply_markup=main_keyboard()
+        )
+
+
+# ---------------- دکمه‌های مدیریت ----------------
+
+async def admin_callbacks(update: Update, context: ContextTypes.DEFAULT_TYPE):
+
+    query = update.callback_query
+    await query.answer()
+
+    if query.from_user.id != ADMIN_ID:
+        return
+
+    action, value = query.data.split(":")
+    value = int(value)
+
+    if action == "approve":
+
+        cursor.execute("""
+            UPDATE users
+            SET approved = 1
+            WHERE user_id = ?
+        """, (value,))
+
+        db.commit()
+
+        await query.edit_message_text(
+            f"✅ کاربر {value} تأیید شد."
+        )
+
+        await context.bot.send_message(
+            value,
+            "✅ حساب شما توسط مدیر مجموعه زمرد تأیید شد."
+        )
+
+    elif action == "reject":
+
+        cursor.execute("""
+            UPDATE users
+            SET approved = 0
+            WHERE user_id = ?
+        """, (value,))
+
+        db.commit()
+
+        await query.edit_message_text(
+            f"❌ کاربر {value} رد شد."
+        )
+
+        await context.bot.send_message(
+            value,
+            "❌ درخواست همکاری شما تأیید نشد."
+        )
+
+    elif action == "paid":
+
+        cursor.execute("""
+            UPDATE salary_requests
+            SET status = 'پرداخت شد'
+            WHERE id = ?
+        """, (value,))
+
+        db.commit()
+
+        cursor.execute(
+            "SELECT user_id FROM salary_requests WHERE id = ?",
+            (value,)
+        )
+
+        result = cursor.fetchone()
+
+        if result:
+            await context.bot.send_message(
+                result[0],
+                "✅ وضعیت درخواست شما توسط مدیر به‌روزرسانی شد."
+            )
+
+        await query.edit_message_text(
+            f"✅ درخواست شماره {value} به‌عنوان پرداخت‌شده ثبت شد."
+        )
+
+
+# ---------------- اجرای ربات ----------------
+
+def main():
 
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("admin", admin))
 
+    app.add_handler(CallbackQueryHandler(admin_callbacks))
+
     app.add_handler(
         MessageHandler(
             filters.TEXT & ~filters.COMMAND,
-            buttons
-        )
+            admin_messages,
+        ),
+        group=0
     )
 
-    print("ZOMOROD BOT STARTED")
+    app.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            messages,
+        ),
+        group=1
+    )
 
-    await app.initialize()
-    await app.start()
-    await app.updater.start_polling()
+    print("Zomorod Bot Started...")
 
-    await asyncio.Event().wait()
+    app.run_polling()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
