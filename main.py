@@ -15,7 +15,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 BOT_TOKEN = "9192419873:AAEWLSJg5aiaBdXZCi-XYW5OKefKInB3QIk"
 ADMIN_ID = 9114798770
 SUPPORT = "Loser_ing"
-REF_LINK = ""  # لینک دعوت کاریزمای خودت
+REF_LINK = "https://partners.charisma.ir/l?ref=11mx63"  # لینک دعوت کاریزمای خودت
 
 TOKEN = os.getenv("BOT_TOKEN") or BOT_TOKEN
 DB = os.getenv("DB_PATH", "zomorod.db")
