@@ -12,10 +12,10 @@ from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb, Up
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 # فقط در ریپوی Private نگه دار
-BOT_TOKEN = "9192419873:AAEWLSJg5aiaBdXZCi-XYW5OKefKInB3QIk"
+BOT_TOKEN = "توکن_جدید_اینجا"
 ADMIN_ID = 9114798770
 SUPPORT = "Loser_ing"
-REF_LINK = "https://partners.charisma.ir/l?ref=11mx63"  # لینک دعوت کاریزمای خودت
+REF_LINK = ""  # لینک دعوت کاریزمای خودت
 
 TOKEN = os.getenv("BOT_TOKEN") or BOT_TOKEN
 DB = os.getenv("DB_PATH", "zomorod.db")
@@ -24,9 +24,11 @@ db = sqlite3.connect(DB)
 db.execute("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT)")
 
 TEXTS = {
-    "home": "💎 به ربات «زمرد» خوش اومدی!\n\n"
-            "اینجا برنامه دعوت کاریزما رو معرفی می‌کنیم. "
-            "اگه با لینک ما ثبت‌نام کنی، ممکنه ما پاداش بگیریم.",
+    "home": "سلام دوست خوبم ❤️\n\n"
+            "من کاریزما رو معرفی می‌کنم. اگه با لینک من ثبت‌نام کنی، ممکنه من پاداش بگیرم.\n"
+            "خودت هم می‌تونی طبق شرایط رسمی لینک دعوت بگیری. "
+            "این استخدام نیست، حقوق ثابت نداره و درآمدی تضمین نمیشه.\n"
+            "سؤالی داشتی پیام بده: @Loser_ing",
     "terms": "📋 شرایط پاداش\n\n"
              "• حقوق ثابت یا درآمد تضمینی وجود نداره.\n"
              "• پاداش فقط با برقرار شدن شرایط برنامه پرداخت میشه.\n"
