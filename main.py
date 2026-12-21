@@ -12,7 +12,7 @@ from telegram import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb, Up
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 # فقط در ریپوی Private نگه دار
-BOT_TOKEN = "توکن_جدید_اینجا"
+BOT_TOKEN = "9192419873:AAEWLSJg5aiaBdXZCi-XYW5OKefKInB3QIk"
 ADMIN_ID = 9114798770
 SUPPORT = "Loser_ing"
 REF_LINK = ""  # لینک دعوت کاریزمای خودت
